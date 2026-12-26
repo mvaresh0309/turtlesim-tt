@@ -14,6 +14,9 @@ from rclpy.executors import SingleThreadedExecutor
 # 90 with x axis(up down motion)
 
 
+# Btw i used AI for making the trail..that drawing shit go off ..rest all full handcoded
+
+
 import random
 
 
@@ -50,6 +53,7 @@ When the ball touches the left most wall AKA, THE PLAYER!
 '''
 
 
+# Just to make sure in every respawn(if player misses), it follows a diff path
 choices = [0.65, 0.7, 0.33, 1.0, 1.32, 0.44, 0.61, 0.67, 0.69, 0.45]
 
 
@@ -147,6 +151,7 @@ class Ball(Node):
                 x=float(x),
                 y=float(y),
                 theta=float(theta)))
+
         spawn_future.add_done_callback(
             lambda future: self.pen_client.call_async(
                 SetPen.Request(
@@ -188,6 +193,8 @@ def main(args=None):
     player_pen_future = player_pen_cli.call_async(SetPen.Request(off=1))
     rclpy.spin_until_future_complete(player, player_pen_future)
 
+    # To spin multiple nodes at the same time! Similiar to multiple core
+    # processing in ESPs I GUESS????
     executor = SingleThreadedExecutor()
     executor.add_node(player)
     executor.add_node(ball)
