@@ -14,12 +14,17 @@ from rclpy.executors import SingleThreadedExecutor
 # 90 with x axis(up down motion)
 
 
+import random
+
+
 ball_sub = '/ball_turtle/pose'
 ball_pub = '/ball_turtle/cmd_vel'
 
 player_sub = '/player_turtle/pose'
 player_pub = '/player_turtle/cmd_vel'
 
+bridge = 'ball_t_player'
+flyover = 'player_t_ball'
 
 '''Ball Logics:
 ->X Coordinate becomes close 11.08 means the ball has touched the right most wall
@@ -31,7 +36,20 @@ Kill the ball turtle and spawn it again instantly at the same coordinate but wit
 
 When the ball touched the topmost and bottom wall:
 Kill the ball turtle and spawn it again instantly at the same coordinate but with heading = -theta
+
+When the ball touches the left most wall AKA, THE PLAYER!
 '''
+
+'''Player Logics:
+ I should Only move the player IF AND ONLY IF the heading of the ball is in the 2nd and 3rd quadrants(that is either +(90 to 180) or -(90 to 180))
+ That shud be the first big ass IF condition!
+ Then with the help of the heading of ball and the current position of ball, i can predict the SUPPOSED landing position of the ball in the left wall
+
+
+'''
+
+
+choices = [0.65, 0.7, 0.33, 1.0, 1.32, 0.44, 0.61, 0.67, 0.69, 0.45]
 
 
 class Player(Node):
@@ -42,8 +60,24 @@ class Player(Node):
         self.pose = Pose()
         self.cmd_vel = Twist()
 
+        self.kp = 1.5
+
+        self.sub2 = self.create_subscription(Pose, bridge, self.receive_callback, 10)
+        self.pub2 = self.create_publisher(Pose, flyover, 10)
+
     def pose_callback(self, msg):
-        self.get_logger().info(f"The turtle is at {msg.y}")
+        self.pose = msg
+        self.pub2.publish(self.pose)
+
+    def receive_callback(self, msg):
+        ball_pose = msg
+        if abs(ball_pose.theta) > (math.pi) / 2 and abs(ball_pose.theta) < math.pi:
+            colly = ball_pose.y - (ball_pose.x - 1.0) * math.tan(ball_pose.theta)
+            erry = colly - self.pose.y
+            self.cmd_vel.linear.x = self.kp * erry
+        else:
+            self.cmd_vel.linear.x = 0.0
+        self.pub.publish(self.cmd_vel)
 
 
 class Ball(Node):
@@ -56,15 +90,23 @@ class Ball(Node):
         self.pose = Pose()
         self.cmd_vel = Twist()
         self.is_respawning = False
+        self.player_pose = Pose()
+
+        self.pub2 = self.create_publisher(Pose, bridge, 10)
+        self.sub2 = self.create_subscription(Pose, flyover, self.receive_callback, 10)
 
     def pose_callback(self, msg):
         self.pose = msg
         self.cmd_vel.linear.x = 5.0
 
-        near_right = abs(self.pose.x - 11.08) < 0.05
-        near_top_or_bottom = abs(self.pose.y - 11.08) < 0.05 or abs(self.pose.y) < 0.05
+        near_right = abs(self.pose.x - 11.08) < 0.15
+        near_top_or_bottom = abs(self.pose.y - 11.08) < 0.15 or abs(self.pose.y) < 0.15
 
-        if not near_right and not near_top_or_bottom:
+        near_player = abs(self.pose.y - self.player_pose.y) < 0.5 and abs(self.pose.x - 1.0) < 0.2
+
+        near_left = self.pose.x < 0.15
+
+        if not near_right and not near_top_or_bottom and not near_player and not near_left:
             self.is_respawning = False
 
         if not self.is_respawning:
@@ -74,8 +116,18 @@ class Ball(Node):
             elif near_top_or_bottom:
                 self.is_respawning = True
                 self.respawn_ball(self.pose.x, self.pose.y, -self.pose.theta)
+            elif near_left:
+                self.respawn_ball(5.5, 5.5, random.choice(choices))
 
         self.pub.publish(self.cmd_vel)
+        self.pub2.publish(self.pose)
+
+    def receive_callback(self, msg):
+        self.player_pose = msg
+        if not self.is_respawning:
+            if abs(self.pose.y - self.player_pose.y) < 0.5 and abs(self.pose.x - 1.0) < 0.2:
+                self.is_respawning = True
+                self.respawn_ball(self.pose.x, self.pose.y, math.pi - self.pose.theta)
 
     def respawn_ball(self, x, y, theta):
         kill_future = self.kill_client.call_async(Kill.Request(name='ball_turtle'))
@@ -100,7 +152,7 @@ def main(args=None):
     spawn_client.wait_for_service()
 
     ball_future = spawn_client.call_async(
-        Spawn.Request(name='ball_turtle', x=5.5, y=5.5, theta=0.65)
+        Spawn.Request(name='ball_turtle', x=5.5, y=5.5, theta=(random.choice(choices)))
     )
     rclpy.spin_until_future_complete(player, ball_future)
     player.get_logger().info(f'Spawned: {ball_future.result()}')
