@@ -4,7 +4,7 @@ import rclpy
 from rclpy.node import Node
 from turtlesim.msg import Pose
 from geometry_msgs.msg import Twist
-from turtlesim.srv import Spawn, Kill
+from turtlesim.srv import Spawn, Kill, SetPen
 import math
 
 from rclpy.executors import SingleThreadedExecutor
@@ -44,6 +44,7 @@ When the ball touches the left most wall AKA, THE PLAYER!
  I should Only move the player IF AND ONLY IF the heading of the ball is in the 2nd and 3rd quadrants(that is either +(90 to 180) or -(90 to 180))
  That shud be the first big ass IF condition!
  Then with the help of the heading of ball and the current position of ball, i can predict the SUPPOSED landing position of the ball in the left wall
+ with that predicted position, i could do PID(just P) and keep the speed of the player accordingly
 
 
 '''
@@ -73,6 +74,7 @@ class Player(Node):
         ball_pose = msg
         if abs(ball_pose.theta) > (math.pi) / 2 and abs(ball_pose.theta) < math.pi:
             colly = ball_pose.y - (ball_pose.x - 1.0) * math.tan(ball_pose.theta)
+            colly = max(0.0, min(11.08, colly))
             erry = colly - self.pose.y
             self.cmd_vel.linear.x = self.kp * erry
         else:
@@ -94,6 +96,8 @@ class Ball(Node):
 
         self.pub2 = self.create_publisher(Pose, bridge, 10)
         self.sub2 = self.create_subscription(Pose, flyover, self.receive_callback, 10)
+
+        self.pen_client = self.create_client(SetPen, '/ball_turtle/set_pen')
 
     def pose_callback(self, msg):
         self.pose = msg
@@ -117,6 +121,7 @@ class Ball(Node):
                 self.is_respawning = True
                 self.respawn_ball(self.pose.x, self.pose.y, -self.pose.theta)
             elif near_left:
+                self.is_respawning = True
                 self.respawn_ball(5.5, 5.5, random.choice(choices))
 
         self.pub.publish(self.cmd_vel)
@@ -132,10 +137,20 @@ class Ball(Node):
     def respawn_ball(self, x, y, theta):
         kill_future = self.kill_client.call_async(Kill.Request(name='ball_turtle'))
         kill_future.add_done_callback(
-            lambda future: self.spawn_client.call_async(
-                Spawn.Request(name='ball_turtle', x=float(x), y=float(y), theta=float(theta))
-            )
+            lambda future: self.spawn_and_disable(x, y, theta)
         )
+
+    def spawn_and_disable(self, x, y, theta):
+        spawn_future = self.spawn_client.call_async(
+            Spawn.Request(
+                name='ball_turtle',
+                x=float(x),
+                y=float(y),
+                theta=float(theta)))
+        spawn_future.add_done_callback(
+            lambda future: self.pen_client.call_async(
+                SetPen.Request(
+                    off=1)))
 
 
 def main(args=None):
@@ -162,6 +177,16 @@ def main(args=None):
     )
     rclpy.spin_until_future_complete(player, player_future)
     player.get_logger().info(f'Spawned: {player_future.result()}')
+
+    ball_pen_cli = player.create_client(SetPen, '/ball_turtle/set_pen')
+    ball_pen_cli.wait_for_service()
+    ball_pen_future = ball_pen_cli.call_async(SetPen.Request(off=1))
+    rclpy.spin_until_future_complete(player, ball_pen_future)
+
+    player_pen_cli = player.create_client(SetPen, '/player_turtle/set_pen')
+    player_pen_cli.wait_for_service()
+    player_pen_future = player_pen_cli.call_async(SetPen.Request(off=1))
+    rclpy.spin_until_future_complete(player, player_pen_future)
 
     executor = SingleThreadedExecutor()
     executor.add_node(player)
